@@ -1,37 +1,232 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import Swal from 'sweetalert2'
 import clienteAxios from '../../../api/axios'
 import { imprimirTicket } from '../../../services/printerService'
 
+function obtenerFechaLocalISO() {
+  const hoy = new Date()
+  const anio = hoy.getFullYear()
+  const mes = String(hoy.getMonth() + 1).padStart(2, '0')
+  const dia = String(hoy.getDate()).padStart(2, '0')
+  return `${anio}-${mes}-${dia}`
+}
+
 export function useContabilidad() {
   const [ventas, setVentas] = useState([])
-  const [cargando, setCargando] = useState(true)
-  const [ventaSeleccionada, setVentaSeleccionada] = useState(null)
-  const [tipoFiltro, setTipoFiltro] = useState('HOY')
-  const [fechaInicio, setFechaInicio] = useState('')
-  const [fechaFin, setFechaFin] = useState('')
-  const [imprimiendo, setImprimiendo] = useState(false)
+  const [resumen, setResumen] = useState({
+    totalIngresos: 0,
+    totalGanancia: 0,
+    margenGanancia: 0,
+    totalVentas: 0
+  })
+  const [paginacion, setPaginacion] = useState({
+    page: 1,
+    pageSize: 25,
+    totalPages: 1,
+    count: 0,
+    hasNext: false,
+    hasPrevious: false
+  })
 
-  const cargarVentas = useCallback(async () => {
-    setCargando(true)
+  const [cargandoInicial, setCargandoInicial] = useState(true)
+  const [cargandoTabla, setCargandoTabla] = useState(false)
+  const [ventaSeleccionada, setVentaSeleccionada] = useState(null)
+  const [cargandoDetalle, setCargandoDetalle] = useState(false)
+  const [tipoFiltro, setTipoFiltroState] = useState('HOY')
+  const [fechaInicio, setFechaInicioState] = useState('')
+  const [fechaFin, setFechaFinState] = useState('')
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(25)
+  const [imprimiendo, setImprimiendo] = useState(false)
+  const [procesandoAccion, setProcesandoAccion] = useState(false)
+
+  const detallesCacheRef = useRef(new Map())
+  const detalleRequestIdRef = useRef(0)
+  const ventaSeleccionadaRef = useRef(null)
+
+  useEffect(() => {
+    ventaSeleccionadaRef.current = ventaSeleccionada
+  }, [ventaSeleccionada])
+
+  const ejecutarCargaVentas = useCallback(async (signal) => {
+    if (tipoFiltro === 'FECHA_EXACTA' && !fechaInicio) return
+    if (tipoFiltro === 'RANGO' && (!fechaInicio || !fechaFin)) return
+
     try {
-      const res = await clienteAxios.get('ventas/')
-      setVentas(Array.isArray(res.data) ? res.data : [])
+      const params = {
+        filtro: tipoFiltro,
+        page,
+        page_size: pageSize
+      }
+
+      if (tipoFiltro === 'FECHA_EXACTA') {
+        params.fecha_inicio = fechaInicio
+      } else if (tipoFiltro === 'RANGO') {
+        params.fecha_inicio = fechaInicio
+        params.fecha_fin = fechaFin
+      }
+
+      const res = await clienteAxios.get('ventas/', { params, signal })
+      const data = res.data || {}
+
+      setVentas(Array.isArray(data.results) ? data.results : [])
+
+      const resResumen = data.resumen || {}
+      setResumen({
+        totalIngresos: Number(resResumen.total_ingresos || 0),
+        totalGanancia: Number(resResumen.total_ganancia || 0),
+        margenGanancia: Number(resResumen.margen_ganancia || 0),
+        totalVentas: Number(resResumen.total_ventas ?? data.count ?? 0)
+      })
+
+      const paginaServidor = Number(data.page || 1)
+      setPaginacion({
+        page: paginaServidor,
+        pageSize: Number(data.page_size || pageSize),
+        totalPages: Number(data.total_pages || 1),
+        count: Number(data.count || 0),
+        hasNext: Boolean(data.has_next),
+        hasPrevious: Boolean(data.has_previous)
+      })
+
+      if (paginaServidor !== page) {
+        setPage(paginaServidor)
+      }
     } catch (error) {
+      if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') {
+        return
+      }
       console.error('Error al cargar ventas:', error)
     } finally {
-      setCargando(false)
+      if (!signal?.aborted) {
+        setCargandoInicial(false)
+        setCargandoTabla(false)
+      }
+    }
+  }, [tipoFiltro, fechaInicio, fechaFin, page, pageSize])
+
+  const cargarVentas = useCallback(async (signal) => {
+    setCargandoTabla(true)
+    await ejecutarCargaVentas(signal)
+  }, [ejecutarCargaVentas])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      setCargandoTabla(true)
+      ejecutarCargaVentas(controller.signal)
+    }, 0)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [ejecutarCargaVentas])
+
+  const setTipoFiltro = useCallback((nuevoFiltro) => {
+    setTipoFiltroState(nuevoFiltro)
+    setPage(1)
+
+    if (nuevoFiltro === 'FECHA_EXACTA') {
+      setFechaInicioState((prev) => prev || obtenerFechaLocalISO())
+    } else if (nuevoFiltro === 'RANGO') {
+      const hoyISO = obtenerFechaLocalISO()
+      setFechaInicioState((prev) => prev || hoyISO)
+      setFechaFinState((prev) => prev || hoyISO)
     }
   }, [])
 
-  useEffect(() => {
-    cargarVentas()
-  }, [cargarVentas])
+  const setFechaInicio = useCallback((valor) => {
+    setFechaInicioState(valor)
+    setPage(1)
+  }, [])
+
+  const setFechaFin = useCallback((valor) => {
+    setFechaFinState(valor)
+    setPage(1)
+  }, [])
+
+  const cambiarPagina = useCallback((nuevaPagina) => {
+    setPage((prev) => {
+      const objetivo = Math.max(1, nuevaPagina)
+      return objetivo === prev ? prev : objetivo
+    })
+  }, [])
+
+  const cambiarPageSize = useCallback((nuevoTamano) => {
+    setPageSize(Number(nuevoTamano))
+    setPage(1)
+  }, [])
+
+  const obtenerVentaCompleta = useCallback(async (venta) => {
+    if (!venta) return null
+    if (Array.isArray(venta.detalles)) {
+      detallesCacheRef.current.set(venta.id, venta)
+      return venta
+    }
+
+    const enCache = detallesCacheRef.current.get(venta.id)
+    if (enCache) {
+      return enCache
+    }
+
+    const res = await clienteAxios.get(`ventas/${venta.id}/`)
+    const ventaCompleta = res.data
+    detallesCacheRef.current.set(venta.id, ventaCompleta)
+    return ventaCompleta
+  }, [])
+
+  const abrirDetalleVenta = useCallback(async (venta) => {
+    if (!venta) {
+      detalleRequestIdRef.current += 1
+      setVentaSeleccionada(null)
+      setCargandoDetalle(false)
+      return
+    }
+
+    const enCache = detallesCacheRef.current.get(venta.id)
+    if (enCache) {
+      setVentaSeleccionada(enCache)
+      setCargandoDetalle(false)
+      return
+    }
+
+    const requestId = ++detalleRequestIdRef.current
+    setVentaSeleccionada(venta)
+    setCargandoDetalle(true)
+
+    try {
+      const ventaCompleta = await obtenerVentaCompleta(venta)
+      if (detalleRequestIdRef.current === requestId) {
+        setVentaSeleccionada(ventaCompleta)
+      }
+    } catch (error) {
+      console.error('Error al cargar detalle de venta:', error)
+      if (detalleRequestIdRef.current === requestId) {
+        Swal.fire({
+          title: 'Error',
+          text: 'No se pudieron cargar los detalles de la factura.',
+          icon: 'error',
+          confirmButtonColor: '#2C46AF'
+        })
+      }
+    } finally {
+      if (detalleRequestIdRef.current === requestId) {
+        setCargandoDetalle(false)
+      }
+    }
+  }, [obtenerVentaCompleta])
+
+  const cerrarDetalleVenta = useCallback(() => {
+    detalleRequestIdRef.current += 1
+    setVentaSeleccionada(null)
+    setCargandoDetalle(false)
+  }, [])
 
   const reimprimirFactura = useCallback(async (venta) => {
     setImprimiendo(true)
     try {
-      await imprimirTicket(venta)
+      const ventaCompleta = await obtenerVentaCompleta(venta)
+      await imprimirTicket(ventaCompleta)
       Swal.fire({
         title: '¡Factura Impresa!',
         text: `Factura #${venta.id.toString().padStart(5, '0')} enviada a la impresora.`,
@@ -53,11 +248,12 @@ export function useContabilidad() {
     } finally {
       setImprimiendo(false)
     }
-  }, [])
+  }, [obtenerVentaCompleta])
 
   const eliminarItemFactura = useCallback(async (detalleId, productoNombre) => {
-    if (!ventaSeleccionada) return
- 
+    const ventaActual = ventaSeleccionadaRef.current
+    if (!ventaActual || procesandoAccion) return
+
     const resSwal = await Swal.fire({
       title: `¿Devolver ${productoNombre}?`,
       text: 'Este producto regresará al inventario y el total de la factura se recalculará automáticamente.',
@@ -70,23 +266,27 @@ export function useContabilidad() {
     })
 
     if (resSwal.isConfirmed) {
+      setProcesandoAccion(true)
       try {
         const res = await clienteAxios.post(
-          `ventas/${ventaSeleccionada.id}/eliminar-item/`,
+          `ventas/${ventaActual.id}/eliminar-item/`,
           { detalle_id: detalleId }
         )
 
         if (res.data.venta_eliminada) {
+          detallesCacheRef.current.delete(ventaActual.id)
+          setVentaSeleccionada(null)
           await Swal.fire({
             title: 'Factura Anulada',
             text: 'Como devolviste todos los productos, la factura fue eliminada por completo.',
             icon: 'info',
             confirmButtonColor: '#2C46AF'
           })
-          // Actualización O(N) en memoria sin recargar toda la red
-          setVentas((prev) => prev.filter((v) => v.id !== ventaSeleccionada.id))
-          setVentaSeleccionada(null)
+          cargarVentas()
         } else {
+          const ventaActualizada = res.data.venta
+          detallesCacheRef.current.set(ventaActualizada.id, ventaActualizada)
+          setVentaSeleccionada(ventaActualizada)
           await Swal.fire({
             title: 'Producto Devuelto',
             text: 'El inventario y la contabilidad fueron recalculados correctamente.',
@@ -97,11 +297,7 @@ export function useContabilidad() {
             timer: 3000,
             timerProgressBar: true
           })
-          const ventaActualizada = res.data.venta
-          setVentaSeleccionada(ventaActualizada)
-          setVentas((prev) =>
-            prev.map((v) => (v.id === ventaActualizada.id ? ventaActualizada : v))
-          )
+          cargarVentas()
         }
       } catch (error) {
         console.error(error)
@@ -111,12 +307,15 @@ export function useContabilidad() {
           icon: 'error',
           confirmButtonColor: '#2C46AF'
         })
+      } finally {
+        setProcesandoAccion(false)
       }
     }
-  }, [ventaSeleccionada])
-  
+  }, [cargarVentas, procesandoAccion])
+
   const anularVenta = useCallback(async (ventaId) => {
-    const numFactura = ventaId.toString().padStart(5, '0') 
+    if (procesandoAccion) return
+    const numFactura = ventaId.toString().padStart(5, '0')
     const resultado = await Swal.fire({
       title: `¿Anular Factura #${numFactura}?`,
       text: 'Esta acción eliminará la factura completa y devolverá todos sus productos al inventario.',
@@ -129,8 +328,12 @@ export function useContabilidad() {
     })
 
     if (resultado.isConfirmed) {
+      setProcesandoAccion(true)
       try {
         await clienteAxios.delete(`ventas/${ventaId}/`)
+
+        detallesCacheRef.current.delete(ventaId)
+        setVentaSeleccionada((prev) => (prev && prev.id === ventaId ? null : prev))
 
         await Swal.fire({
           title: '¡Factura Anulada!',
@@ -139,9 +342,7 @@ export function useContabilidad() {
           confirmButtonColor: '#2C46AF'
         })
 
-        // Actualización inmediata en memoria sin descargar todo el historial de nuevo
-        setVentas((prev) => prev.filter((v) => v.id !== ventaId))
-        setVentaSeleccionada((prev) => (prev && prev.id === ventaId ? null : prev))
+        cargarVentas()
       } catch (error) {
         console.error(error)
         Swal.fire({
@@ -150,99 +351,35 @@ export function useContabilidad() {
           icon: 'error',
           confirmButtonColor: '#2C46AF'
         })
+      } finally {
+        setProcesandoAccion(false)
       }
     }
-  }, [])
-
-  // Pre-cálculo fuera del ciclo para reducir el costo por elemento a O(1)
-  const ventasFiltradas = useMemo(() => {
-    if (tipoFiltro === 'TODO') return ventas
- 
-    const hoy = new Date()
-    const hoyDia = hoy.getDate()
-    const hoyMes = hoy.getMonth()
-    const hoyAnio = hoy.getFullYear()
-
-    let exactAnio = 0, exactMes = 0, exactDia = 0
-    if (tipoFiltro === 'FECHA_EXACTA' && fechaInicio) {
-      const [y, m, d] = fechaInicio.split('-')
-      exactAnio = parseInt(y, 10)
-      exactMes = parseInt(m, 10) - 1
-      exactDia = parseInt(d, 10)
-    }
-
-    let tsInicio = 0, tsFin = 0
-    if (tipoFiltro === 'RANGO' && fechaInicio && fechaFin) {
-      const [y1, m1, d1] = fechaInicio.split('-')
-      const [y2, m2, d2] = fechaFin.split('-')
-      tsInicio = new Date(parseInt(y1, 10), parseInt(m1, 10) - 1, parseInt(d1, 10), 0, 0, 0, 0).getTime()
-      tsFin = new Date(parseInt(y2, 10), parseInt(m2, 10) - 1, parseInt(d2, 10), 23, 59, 59, 999).getTime()
-    }
-
-    return ventas.filter((venta) => {
-      const fechaVenta = new Date(venta.fecha_hora)
-
-      if (tipoFiltro === 'HOY') {
-        return (
-          fechaVenta.getDate() === hoyDia &&
-          fechaVenta.getMonth() === hoyMes &&
-          fechaVenta.getFullYear() === hoyAnio
-        )
-      }
-
-      if (tipoFiltro === 'FECHA_EXACTA') {
-        if (!fechaInicio) return true
-        return (
-          fechaVenta.getFullYear() === exactAnio &&
-          fechaVenta.getMonth() === exactMes &&
-          fechaVenta.getDate() === exactDia
-        )
-      }
-
-      if (tipoFiltro === 'RANGO') {
-        if (!fechaInicio || !fechaFin) return true
-        const tsVenta = fechaVenta.getTime()
-        return tsVenta >= tsInicio && tsVenta <= tsFin
-      }
-
-      return true
-    })
-  }, [ventas, tipoFiltro, fechaInicio, fechaFin])
-
-  // Cálculo de totales en una sola pasada O(N) memorizada
-  const { totalIngresos, totalGanancia, margenGanancia } = useMemo(() => {
-    let ingresos = 0
-    let ganancia = 0
-
-    for (let i = 0; i < ventasFiltradas.length; i++) {
-      ingresos += parseFloat(ventasFiltradas[i].total || 0)
-      ganancia += parseFloat(ventasFiltradas[i].ganancia_neta || 0)
-    }
-
-    const margen = ingresos > 0 ? ((ganancia / ingresos) * 100).toFixed(1) : 0
-
-    return {
-      totalIngresos: ingresos,
-      totalGanancia: ganancia,
-      margenGanancia: margen
-    }
-  }, [ventasFiltradas])
+  }, [cargarVentas, procesandoAccion])
 
   return {
-    cargando,
-    ventasFiltradas,
+    cargando: cargandoInicial,
+    cargandoTabla,
+    cargandoDetalle,
+    procesandoAccion,
+    ventasFiltradas: ventas,
     ventaSeleccionada,
-    setVentaSeleccionada,
+    setVentaSeleccionada: cerrarDetalleVenta,
+    abrirDetalleVenta,
     tipoFiltro,
     setTipoFiltro,
     fechaInicio,
     setFechaInicio,
     fechaFin,
     setFechaFin,
+    paginacion,
+    cambiarPagina,
+    cambiarPageSize,
     imprimiendo,
-    totalIngresos,
-    totalGanancia,
-    margenGanancia,
+    totalIngresos: resumen.totalIngresos,
+    totalGanancia: resumen.totalGanancia,
+    margenGanancia: resumen.margenGanancia,
+    totalVentas: resumen.totalVentas,
     reimprimirFactura,
     eliminarItemFactura,
     anularVenta
