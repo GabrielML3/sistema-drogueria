@@ -1,12 +1,22 @@
-import { Plus, Edit, Trash2, Search, AlertTriangle, Calculator } from 'lucide-react'
+import { Plus, Edit, Trash2, Search, AlertTriangle, Calculator, PackageSearch, CheckCircle2 } from 'lucide-react'
 import Button from '../../components/ui/Button'
 import Input from '../../components/ui/Input'
+import Badge from '../../components/ui/Badge'
+import EmptyState from '../../components/ui/EmptyState'
+import { TableRowsSkeleton } from '../../components/ui/Skeletons'
 import ModalProducto from './components/ModalProducto'
 import { useInventario } from './hooks/useInventario'
+
+const formateador = new Intl.NumberFormat('es-CO')
 
 export default function Inventario() {
   const {
     categorias,
+    categoriasMap,
+    cargando,
+    guardando,
+    guardandoCategoria,
+    eliminandoId,
     busqueda,
     setBusqueda,
     modalAbierto,
@@ -14,25 +24,33 @@ export default function Inventario() {
     editandoId,
     filtroBajoStock,
     setFiltroBajoStock,
+    totalBajoStock,
+    totalProductos,
     formData,
+    erroresForm,
     productosFiltrados,
     handleChange,
     abrirModalCrear,
     abrirModalEditar,
+    crearCategoria,
     guardarProducto,
     eliminarProducto,
     calcularValorInventario
   } = useInventario()
 
   return (
-    <div className="flex flex-col h-full bg-gray-100 p-6 overflow-hidden">
-      
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
+    <div className="flex flex-col h-full bg-slate-100 p-5 lg:p-6 overflow-hidden">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-5 gap-4 shrink-0">
         <div>
-          <h1 className="text-3xl font-bold text-gray-800">Inventario</h1>
-          <p className="text-gray-500">Gestiona tus medicamentos y existencias</p>
+          <h1 className="text-2xl lg:text-3xl font-extrabold text-slate-800 tracking-tight">
+            Inventario
+          </h1>
+          <p className="text-sm text-slate-500">
+            Gestiona medicamentos, categorías, precios y existencias físicas
+          </p>
         </div>
-        <div className="flex gap-3">
+
+        <div className="flex flex-wrap gap-2.5">
           <Button variant="secondary" onClick={calcularValorInventario} icon={Calculator}>
             Calcular Inversión
           </Button>
@@ -42,71 +60,191 @@ export default function Inventario() {
         </div>
       </div>
 
-      <div className="bg-white rounded-xl shadow-md flex flex-col flex-1 overflow-hidden">
-        <div className="p-4 border-b flex gap-4 items-center bg-gray-50">
-          <Input 
-            placeholder="Buscar producto por nombre o código..." 
-            value={busqueda} 
-            onChange={(e) => setBusqueda(e.target.value)}
-            icon={Search}
-            className="flex-1 max-w-md"
-          />
-          
-          <button  
-            onClick={() => setFiltroBajoStock(!filtroBajoStock)}
-            className={`flex items-center px-4 py-2.5 rounded-lg font-semibold transition-all duration-300 ${
-              filtroBajoStock 
-                ? 'bg-red-100 text-red-700 border border-red-300 shadow-sm' 
-                : 'bg-white text-gray-600 border border-gray-300 hover:bg-gray-100'
-            }`}
-          >
-            <AlertTriangle className={`w-5 h-5 mr-2 ${filtroBajoStock ? 'text-red-600 animate-pulse' : 'text-gray-400'}`} />
-            {filtroBajoStock ? 'Mostrando Recompras' : 'Ver Bajo Stock'}
-          </button>
+      <div className="bg-white rounded-xl shadow-sm border border-slate-200 flex flex-col flex-1 overflow-hidden">
+        <div className="p-4 border-b border-slate-200 flex flex-wrap gap-3 items-center justify-between bg-slate-50/70">
+          <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[260px]">
+            <Input
+              placeholder="Buscar por nombre, categoría o código de barras..."
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+              icon={Search}
+              className="flex-1 min-w-[220px] max-w-md"
+            />
+
+            <button
+              type="button"
+              onClick={() => setFiltroBajoStock(!filtroBajoStock)}
+              className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-sm font-semibold transition-all cursor-pointer border ${
+                filtroBajoStock
+                  ? 'bg-red-50 text-red-700 border-red-300 shadow-sm'
+                  : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
+              }`}
+            >
+              <AlertTriangle
+                className={`w-4 h-4 ${
+                  filtroBajoStock ? 'text-red-600 animate-pulse' : 'text-slate-400'
+                }`}
+              />
+              <span>{filtroBajoStock ? 'Mostrando Recompras' : 'Ver Bajo Stock'}</span>
+              {totalBajoStock > 0 && (
+                <span
+                  className={`px-2 py-0.5 rounded-full text-xs font-bold ${
+                    filtroBajoStock
+                      ? 'bg-red-600 text-white'
+                      : 'bg-red-100 text-red-700'
+                  }`}
+                >
+                  {totalBajoStock}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {!cargando && (
+            <div className="text-xs sm:text-sm text-slate-500 font-medium whitespace-nowrap">
+              Mostrando <span className="font-bold text-slate-700">{productosFiltrados.length}</span>{' '}
+              de <span className="font-bold text-slate-700">{totalProductos}</span> productos
+            </div>
+          )}
         </div>
 
         <div className="flex-1 overflow-auto">
           <table className="w-full text-left border-collapse">
-            <thead className="bg-white sticky top-0 shadow-sm z-10">
+            <thead className="bg-white sticky top-0 shadow-xs z-10 border-b border-slate-200">
               <tr>
-                <th className="p-4 border-b text-gray-600 font-semibold">Cód. Barras</th>
-                <th className="p-4 border-b text-gray-600 font-semibold">Nombre</th>
-                <th className="p-4 border-b text-gray-600 font-semibold text-center">Tipo</th>
-                <th className="p-4 border-b text-gray-600 font-semibold text-center">Stock Físico</th>
-                <th className="p-4 border-b text-center text-gray-600 font-semibold">Acciones</th>
+                <th className="p-3.5 lg:p-4 text-xs uppercase tracking-wider text-slate-500 font-bold">
+                  Cód. Barras
+                </th>
+                <th className="p-3.5 lg:p-4 text-xs uppercase tracking-wider text-slate-500 font-bold">
+                  Producto / Categoría
+                </th>
+                <th className="p-3.5 lg:p-4 text-xs uppercase tracking-wider text-slate-500 font-bold text-center">
+                  Presentación
+                </th>
+                <th className="p-3.5 lg:p-4 text-xs uppercase tracking-wider text-slate-500 font-bold text-right">
+                  Precios Venta
+                </th>
+                <th className="p-3.5 lg:p-4 text-xs uppercase tracking-wider text-slate-500 font-bold text-center">
+                  Stock Físico
+                </th>
+                <th className="p-3.5 lg:p-4 text-xs uppercase tracking-wider text-slate-500 font-bold text-center">
+                  Acciones
+                </th>
               </tr>
             </thead>
-            <tbody>
-              {productosFiltrados.map(prod => (
-                <tr key={prod.id} className="hover:bg-blue-50 border-b transition-colors">
-                  <td className="p-4 text-gray-600 font-mono text-sm">{prod.codigo_barras || <span className="text-gray-400 italic">-</span>}</td>
-                  <td className="p-4 font-bold text-gray-800">{prod.nombre}</td>
-                  <td className="p-4 text-center">
-                    <span className="bg-slate-100 text-slate-600 px-2 py-1 rounded text-xs font-bold border">
-                      {prod.tipo_presentacion === 'SIMPLE' ? 'UNIDAD' : prod.tipo_presentacion === 'CAJA_UNIDAD' ? 'CAJA/UND' : 'COMPLETO'}
-                    </span>
-                  </td>
-                  <td className="p-4 text-center">
-                    <span className={`px-3 py-1 rounded-full text-sm font-bold ${prod.stock_actual_unidades <= prod.stock_minimo_alerta ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>
-                      {prod.stock_actual_unidades} und.
-                    </span>
-                  </td>
-                  <td className="p-4">
-                    <div className="flex justify-center gap-3">
-                      <button onClick={() => abrirModalEditar(prod)} className="text-blue-500 hover:text-blue-700 transition-colors"><Edit className="w-5 h-5" /></button>
-                      <button onClick={() => eliminarProducto(prod.id, prod.nombre)} className="text-red-500 hover:text-red-700 transition-colors"><Trash2 className="w-5 h-5" /></button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-              {productosFiltrados.length === 0 && (
+            <tbody className="divide-y divide-slate-100">
+              {cargando ? (
+                <TableRowsSkeleton rows={7} cols={6} />
+              ) : productosFiltrados.length === 0 ? (
                 <tr>
-                  <td colSpan="5" className="p-8 text-center text-gray-500 italic">
-                    {filtroBajoStock 
-                      ? "El inventario se encuentra estable. No hay alertas." 
-                      : "No se encontraron productos."}
+                  <td colSpan="6" className="p-4">
+                    <EmptyState
+                      icon={filtroBajoStock ? CheckCircle2 : PackageSearch}
+                      title={
+                        filtroBajoStock
+                          ? 'El inventario se encuentra estable'
+                          : 'No se encontraron productos'
+                      }
+                      description={
+                        filtroBajoStock
+                          ? 'No hay medicamentos por debajo del stock mínimo de alerta.'
+                          : busqueda
+                          ? `No hay coincidencias para "${busqueda}".`
+                          : 'Registra tu primer medicamento usando el botón "Nuevo Producto".'
+                      }
+                      action={
+                        !filtroBajoStock && !busqueda ? (
+                          <Button onClick={abrirModalCrear} icon={Plus} size="sm">
+                            Nuevo Producto
+                          </Button>
+                        ) : null
+                      }
+                    />
                   </td>
                 </tr>
+              ) : (
+                productosFiltrados.map((prod) => {
+                  const enAlerta = prod.stock_actual_unidades <= prod.stock_minimo_alerta
+                  const categoriaNombre = categoriasMap.get(prod.categoria)
+                  const precioCaja = parseFloat(prod.precio_venta_caja || 0)
+                  const precioUnidad = parseFloat(prod.precio_venta_unidad || 0)
+
+                  return (
+                    <tr
+                      key={prod.id}
+                      className="hover:bg-blue-50/40 transition-colors"
+                    >
+                      <td className="p-3.5 lg:p-4 text-slate-600 font-mono text-xs sm:text-sm whitespace-nowrap">
+                        {prod.codigo_barras || <span className="text-slate-400 italic">Sin código</span>}
+                      </td>
+                      <td className="p-3.5 lg:p-4">
+                        <div className="font-bold text-slate-800 text-sm sm:text-base">
+                          {prod.nombre}
+                        </div>
+                        {categoriaNombre && (
+                          <div className="text-xs text-slate-500 font-medium mt-0.5">
+                            {categoriaNombre}
+                          </div>
+                        )}
+                      </td>
+                      <td className="p-3.5 lg:p-4 text-center">
+                        <Badge
+                          variant={
+                            prod.tipo_presentacion === 'COMPLETO'
+                              ? 'blue'
+                              : prod.tipo_presentacion === 'CAJA_UNIDAD'
+                              ? 'indigo'
+                              : 'slate'
+                          }
+                        >
+                          {prod.tipo_presentacion === 'SIMPLE'
+                            ? 'UNIDAD'
+                            : prod.tipo_presentacion === 'CAJA_UNIDAD'
+                            ? 'CAJA / UND'
+                            : 'COMPLETO'}
+                        </Badge>
+                      </td>
+                      <td className="p-3.5 lg:p-4 text-right whitespace-nowrap">
+                        <div className="text-sm font-bold text-slate-800">
+                          {prod.tipo_presentacion !== 'SIMPLE' && precioCaja > 0
+                            ? `Caja $${formateador.format(precioCaja)}`
+                            : `Und $${formateador.format(precioUnidad)}`}
+                        </div>
+                        {prod.tipo_presentacion !== 'SIMPLE' && precioUnidad > 0 && (
+                          <div className="text-xs text-slate-500">
+                            Und ${formateador.format(precioUnidad)}
+                          </div>
+                        )}
+                      </td>
+                      <td className="p-3.5 lg:p-4 text-center whitespace-nowrap">
+                        <Badge variant={enAlerta ? 'red' : 'green'}>
+                          {prod.stock_actual_unidades} und.
+                        </Badge>
+                      </td>
+                      <td className="p-3.5 lg:p-4">
+                        <div className="flex justify-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => abrirModalEditar(prod)}
+                            className="text-[#2C46AF] hover:text-[#1E3185] bg-blue-50 hover:bg-blue-100 p-2 rounded-lg transition-colors cursor-pointer"
+                            title="Editar producto"
+                          >
+                            <Edit className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={eliminandoId === prod.id}
+                            onClick={() => eliminarProducto(prod.id, prod.nombre)}
+                            className="text-red-600 hover:text-red-800 bg-red-50 hover:bg-red-100 p-2 rounded-lg transition-colors disabled:opacity-40 cursor-pointer"
+                            title="Eliminar producto"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })
               )}
             </tbody>
           </table>
@@ -118,11 +256,14 @@ export default function Inventario() {
         setModalAbierto={setModalAbierto}
         editandoId={editandoId}
         formData={formData}
+        erroresForm={erroresForm}
+        guardando={guardando}
+        guardandoCategoria={guardandoCategoria}
         handleChange={handleChange}
+        crearCategoria={crearCategoria}
         guardarProducto={guardarProducto}
         categorias={categorias}
       />
-
     </div>
   )
 }

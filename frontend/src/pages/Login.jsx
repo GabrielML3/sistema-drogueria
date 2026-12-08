@@ -23,7 +23,7 @@ export default function Login({ setEstaAutenticado }) {
       localStorage.setItem('access_token', res.data.access)
       localStorage.setItem('refresh_token', res.data.refresh)
       setEstaAutenticado(true)
-    } catch (err) {
+    } catch {
       setError('Credenciales incorrectas. Verifica que el servidor de Django esté encendido.')
     } finally {
       setCargando(false)

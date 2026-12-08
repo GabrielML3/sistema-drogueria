@@ -38,13 +38,12 @@ class DetalleVentaSerializer(serializers.ModelSerializer):
             return "Producto Registrado"
 
 
-class VentaSerializer(serializers.ModelSerializer):
+class VentaListSerializer(serializers.ModelSerializer):
     fecha_formateada = serializers.SerializerMethodField()
-    detalles = serializers.SerializerMethodField()
 
     class Meta:
         model = Venta
-        fields = '__all__'
+        fields = ['id', 'fecha_hora', 'fecha_formateada', 'total', 'ganancia_neta']
 
     def get_fecha_formateada(self, obj):
         try:
@@ -53,12 +52,20 @@ class VentaSerializer(serializers.ModelSerializer):
         except Exception:
             return ""
 
+
+class VentaSerializer(VentaListSerializer):
+    detalles = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Venta
+        fields = '__all__'
+
     def get_detalles(self, obj):
-        try: 
+        try:
             if hasattr(obj, 'detalles_precargados'):
                 return DetalleVentaSerializer(obj.detalles_precargados, many=True).data
 
-            detalles = DetalleVenta.objects.filter(venta=obj).select_related('producto') 
+            detalles = DetalleVenta.objects.filter(venta=obj).select_related('producto')
             return DetalleVentaSerializer(detalles, many=True).data
         except Exception as e:
             print("Error interno buscando detalles:", e)

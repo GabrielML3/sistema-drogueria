@@ -40,6 +40,11 @@ class Venta(models.Model):
     total = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
     ganancia_neta = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
 
+    class Meta:
+        indexes = [
+            models.Index(fields=['-fecha_hora'], name='venta_fecha_hora_desc_idx'),
+        ]
+
     def __str__(self):
         return f"Venta #{self.id} - {self.fecha_hora.strftime('%Y-%m-%d %H:%M')}"
 

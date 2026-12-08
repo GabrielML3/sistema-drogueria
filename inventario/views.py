@@ -1,11 +1,15 @@
-from rest_framework import viewsets, status
-from rest_framework.decorators import action
-from rest_framework.views import APIView
-from rest_framework.response import Response
-from django.db.models import Q, Prefetch
-from django.db import transaction
-from django.utils import timezone
+from datetime import datetime, time, timedelta
 from decimal import Decimal
+import math
+
+from django.db import transaction
+from django.db.models import Count, Prefetch, Q, Sum
+from django.db.models.functions import Coalesce, TruncDate
+from django.utils import timezone
+from rest_framework import status, viewsets
+from rest_framework.decorators import action
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from .models import (
     Categoria,
@@ -20,6 +24,7 @@ from .models import (
 from .serializers import (
     CategoriaSerializer,
     ProductoSerializer,
+    VentaListSerializer,
     VentaSerializer,
     ClienteDeudorSerializer,
     DeudaSerializer
@@ -148,18 +153,160 @@ class ProcesarVentaView(APIView):
 class VentaViewSet(viewsets.ModelViewSet):
     serializer_class = VentaSerializer
 
+    def get_serializer_class(self):
+        if self.action == 'list':
+            return VentaListSerializer
+        return VentaSerializer
+
+    @staticmethod
+    def _parsear_fecha(valor):
+        if not valor:
+            return None
+        try:
+            return datetime.strptime(valor.strip(), '%Y-%m-%d').date()
+        except ValueError:
+            return None
+
+    def _aplicar_filtro_fechas(self, queryset, request):
+        filtro = (request.query_params.get('filtro') or 'TODO').strip().upper()
+        tz_local = timezone.get_current_timezone()
+
+        if filtro == 'HOY':
+            hoy = timezone.localdate()
+            inicio = timezone.make_aware(datetime.combine(hoy, time.min), tz_local)
+            fin_exclusivo = inicio + timedelta(days=1)
+            return queryset.filter(fecha_hora__gte=inicio, fecha_hora__lt=fin_exclusivo)
+
+        if filtro == 'FECHA_EXACTA':
+            fecha = self._parsear_fecha(request.query_params.get('fecha_inicio'))
+            if not fecha:
+                return queryset
+            inicio = timezone.make_aware(datetime.combine(fecha, time.min), tz_local)
+            fin_exclusivo = inicio + timedelta(days=1)
+            return queryset.filter(fecha_hora__gte=inicio, fecha_hora__lt=fin_exclusivo)
+
+        if filtro == 'RANGO':
+            fecha_ini = self._parsear_fecha(request.query_params.get('fecha_inicio'))
+            fecha_fin = self._parsear_fecha(request.query_params.get('fecha_fin'))
+            if fecha_ini:
+                inicio = timezone.make_aware(datetime.combine(fecha_ini, time.min), tz_local)
+                queryset = queryset.filter(fecha_hora__gte=inicio)
+            if fecha_fin:
+                fin_exclusivo = timezone.make_aware(
+                    datetime.combine(fecha_fin + timedelta(days=1), time.min),
+                    tz_local
+                )
+                queryset = queryset.filter(fecha_hora__lt=fin_exclusivo)
+            return queryset
+
+        return queryset
+
     def get_queryset(self):
-        relacion_detalles = 'detalles' if hasattr(Venta, 'detalles') else 'detalleventa_set'
+        queryset = Venta.objects.all().order_by('-fecha_hora')
 
-        return Venta.objects.prefetch_related(
-            Prefetch(
-                relacion_detalles,
-                queryset=DetalleVenta.objects.select_related('producto'),
-                to_attr='detalles_precargados'
+        if self.action == 'retrieve':
+            relacion_detalles = 'detalles' if hasattr(Venta, 'detalles') else 'detalleventa_set'
+            return queryset.prefetch_related(
+                Prefetch(
+                    relacion_detalles,
+                    queryset=DetalleVenta.objects.select_related('producto'),
+                    to_attr='detalles_precargados'
+                )
             )
-        ).order_by('-fecha_hora')
 
-    @transaction.atomic 
+        if self.action == 'list':
+            return self._aplicar_filtro_fechas(queryset, self.request)
+
+        return queryset
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_queryset())
+
+        agregados = queryset.aggregate(
+            total_ventas=Count('id'),
+            total_ingresos=Coalesce(Sum('total'), Decimal('0.00')),
+            total_ganancia=Coalesce(Sum('ganancia_neta'), Decimal('0.00')),
+        )
+
+        total_ventas = agregados['total_ventas'] or 0
+        total_ingresos = agregados['total_ingresos'] or Decimal('0.00')
+        total_ganancia = agregados['total_ganancia'] or Decimal('0.00')
+        margen_ganancia = (
+            round(float((total_ganancia / total_ingresos) * Decimal('100')), 1)
+            if total_ingresos > Decimal('0.00')
+            else 0.0
+        )
+
+        try:
+            page = max(1, int(request.query_params.get('page', 1)))
+        except (TypeError, ValueError):
+            page = 1
+
+        try:
+            page_size = int(request.query_params.get('page_size', 25))
+            page_size = max(1, min(page_size, 100))
+        except (TypeError, ValueError):
+            page_size = 25
+
+        total_pages = max(1, math.ceil(total_ventas / page_size)) if total_ventas > 0 else 1
+        if page > total_pages:
+            page = total_pages
+
+        offset = (page - 1) * page_size
+        ventas_pagina = list(queryset[offset:offset + page_size])
+        serializer = self.get_serializer(ventas_pagina, many=True)
+
+        return Response({
+            "count": total_ventas,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": total_pages,
+            "has_next": page < total_pages,
+            "has_previous": page > 1,
+            "resumen": {
+                "total_ingresos": float(total_ingresos),
+                "total_ganancia": float(total_ganancia),
+                "margen_ganancia": margen_ganancia,
+                "total_ventas": total_ventas,
+            },
+            "results": serializer.data,
+        })
+
+    @action(detail=False, methods=['get'], url_path='record-diario')
+    def record_diario(self, request):
+        tz_local = timezone.get_current_timezone()
+        hoy = timezone.localdate()
+        inicio_hoy = timezone.make_aware(datetime.combine(hoy, time.min), tz_local)
+        fin_hoy = inicio_hoy + timedelta(days=1)
+
+        total_hoy = Venta.objects.filter(
+            fecha_hora__gte=inicio_hoy,
+            fecha_hora__lt=fin_hoy
+        ).aggregate(
+            total=Coalesce(Sum('total'), Decimal('0.00'))
+        )['total']
+
+        record_anterior_row = (
+            Venta.objects.filter(fecha_hora__lt=inicio_hoy)
+            .annotate(dia=TruncDate('fecha_hora', tzinfo=tz_local))
+            .values('dia')
+            .annotate(total_dia=Sum('total'))
+            .order_by('-total_dia')
+            .first()
+        )
+        record_anterior = (
+            record_anterior_row['total_dia']
+            if record_anterior_row and record_anterior_row['total_dia'] is not None
+            else Decimal('0.00')
+        )
+
+        return Response({
+            "total_hoy": float(total_hoy),
+            "record_anterior": float(record_anterior),
+            "es_record": bool(total_hoy > record_anterior and record_anterior > Decimal('0.00')),
+        })
+
+    @transaction.atomic
     def destroy(self, request, *args, **kwargs):
         venta = self.get_object()
 
@@ -184,8 +331,11 @@ class VentaViewSet(viewsets.ModelViewSet):
                 producto.stock_actual_unidades += unidades
                 productos_modificados[producto.id] = producto
 
-        for prod in productos_modificados.values():
-            prod.save(update_fields=['stock_actual_unidades'])
+        if productos_modificados:
+            Producto.objects.bulk_update(
+                productos_modificados.values(),
+                ['stock_actual_unidades']
+            )
 
         venta.delete()
 

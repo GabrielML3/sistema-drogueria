@@ -1,11 +1,10 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-// Agregamos los íconos nuevos: CheckSquare, Square, Plus, Minus, Printer
-import { User, Bell, LogOut, Settings, AlertTriangle, PackageSearch, TrendingUp, CheckSquare, Square, Plus, Minus, Printer } from 'lucide-react'
-import clienteAxios from "../../api/axios";
-import qz from 'qz-tray' // <-- Importamos QZ Tray para imprimir los pedidos
+import { User, Bell, LogOut, Settings, PackageSearch, TrendingUp, CheckSquare, Square, Plus, Minus, Printer } from 'lucide-react'
+import clienteAxios from "../../api/axios"
+import qz from 'qz-tray'
 
-export default function Navbar() {
+export default function Navbar({ setEstaAutenticado }) {
   const [alertasStock, setAlertasStock] = useState([])
   const [alertaVentas, setAlertaVentas] = useState(null)
   const [menuPerfilAbierto, setMenuPerfilAbierto] = useState(false)
@@ -21,54 +20,53 @@ export default function Navbar() {
   const navigate = useNavigate()
 
   useEffect(() => {
+    let activo = true
+
+    const cargarNotificacionesInteligentes = async () => {
+      try {
+        const resProd = await clienteAxios.get('productos/')
+        if (!activo) return
+        const bajoStock = resProd.data.filter(
+          (p) => p.stock_actual_unidades <= p.stock_minimo_alerta
+        )
+        setAlertasStock(bajoStock)
+
+        const resRecord = await clienteAxios.get('ventas/record-diario/')
+        if (!activo) return
+        const { total_hoy = 0, record_anterior = 0, es_record = false } = resRecord.data || {}
+
+        if (es_record) {
+          setAlertaVentas({
+            mensaje: `¡Récord histórico! Has vendido $${Number(total_hoy).toLocaleString()}, superando el mejor día que estaba en $${Number(record_anterior).toLocaleString()}.`
+          })
+        } else {
+          setAlertaVentas(null)
+        }
+      } catch (error) {
+        console.error('Error cargando notificaciones:', error)
+      }
+    }
+
     cargarNotificacionesInteligentes()
-    
-    const handleClickFuera = (event) => { 
+
+    const handleClickFuera = (event) => {
       if (perfilRef.current && !perfilRef.current.contains(event.target)) setMenuPerfilAbierto(false)
-      // Evitamos cerrar las alertas si hacemos clic dentro del menú (para poder darle a los botones + y -)
       if (alertasRef.current && !alertasRef.current.contains(event.target)) setMenuAlertasAbierto(false)
     }
-    document.addEventListener("mousedown", handleClickFuera)
-    return () => document.removeEventListener("mousedown", handleClickFuera)
-  }, [])
-
-  const cargarNotificacionesInteligentes = async () => {  
-    try {  
-      const resProd = await clienteAxios.get('productos/')
-      const bajoStock = resProd.data.filter(p => p.stock_actual_unidades <= p.stock_minimo_alerta)
-      setAlertasStock(bajoStock)
- 
-      const resVentas = await clienteAxios.get('ventas/')
-      const ventas = resVentas.data
-      const ventasPorDia = {} 
-      
-      ventas.forEach(v => {
-        const fecha = new Date(v.fecha_hora) 
-        const llaveDia = `${fecha.getFullYear()}-${fecha.getMonth()}-${fecha.getDate()}`
-        if (!ventasPorDia[llaveDia]) ventasPorDia[llaveDia] = 0
-        ventasPorDia[llaveDia] += parseFloat(v.total)
-      })
-
-      const hoy = new Date() 
-      const llaveHoy = `${hoy.getFullYear()}-${hoy.getMonth()}-${hoy.getDate()}`
-      const totalHoy = ventasPorDia[llaveHoy] || 0
-
-      let recordAnterior = 0 
-      for (const dia in ventasPorDia) {
-        if (dia !== llaveHoy && ventasPorDia[dia] > recordAnterior) {
-          recordAnterior = ventasPorDia[dia]
-        }
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setMenuPerfilAbierto(false)
+        setMenuAlertasAbierto(false)
       }
- 
-      if (totalHoy > recordAnterior && recordAnterior > 0) {
-        setAlertaVentas({ mensaje: `¡Récord histórico! Has vendido $${totalHoy.toLocaleString()}, superando el mejor día que estaba en $${recordAnterior.toLocaleString()}.` })
-      } else {
-        setAlertaVentas(null)
-      }
-    } catch (error) { 
-      console.error("Error cargando notificaciones:", error)
     }
-  }
+    document.addEventListener("mousedown", handleClickFuera)
+    document.addEventListener("keydown", handleKeyDown)
+    return () => {
+      activo = false
+      document.removeEventListener("mousedown", handleClickFuera)
+      document.removeEventListener("keydown", handleKeyDown)
+    }
+  }, [])
 
   // LÓGICA DE SELECCIÓN DE PRODUCTOS PARA PEDIDO
   const toggleSeleccionPedido = (id) => {
@@ -310,13 +308,17 @@ export default function Navbar() {
                 <Settings className="w-4 h-4 mr-3" /> Configuración
               </button>
               
-              <button 
+              <button
                 onClick={() => {
-                  localStorage.removeItem('access_token');
-                  localStorage.removeItem('refresh_token');
-                  window.location.reload();
+                  localStorage.removeItem('access_token')
+                  localStorage.removeItem('refresh_token')
+                  if (setEstaAutenticado) {
+                    setEstaAutenticado(false)
+                  } else {
+                    window.location.reload()
+                  }
                 }}
-                className="w-full px-4 py-2 text-left text-sm font-medium text-red-600 hover:bg-red-50 flex items-center transition-colors mt-1 border-t border-gray-50 pt-3"
+                className="w-full px-4 py-2 text-left text-sm font-medium text-red-600 hover:bg-red-50 flex items-center transition-colors mt-1 border-t border-gray-50 pt-3 cursor-pointer"
               >
                 <LogOut className="w-4 h-4 mr-3" /> Cerrar Sesión
               </button>

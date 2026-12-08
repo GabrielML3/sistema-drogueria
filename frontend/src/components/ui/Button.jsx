@@ -1,41 +1,63 @@
-import { Loader2 } from "lucide-react";
+import { Loader2 } from 'lucide-react'
 
-export default function Button({ 
-  children, 
-  onClick, 
-  type = "button", 
-  variant = "primary", 
-  className = "", 
+const VARIANTS = {
+  primary:
+    'bg-[#2C46AF] hover:bg-[#1E3185] text-white border border-transparent shadow-sm',
+  secondary:
+    'bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 shadow-sm',
+  danger:
+    'bg-red-600 hover:bg-red-700 text-white border border-transparent shadow-sm',
+  dangerSoft:
+    'bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 shadow-sm',
+  success:
+    'bg-green-600 hover:bg-green-700 text-white border border-transparent shadow-sm',
+  amber:
+    'bg-amber-600 hover:bg-amber-700 text-white border border-transparent shadow-sm',
+  amberSoft:
+    'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 shadow-sm',
+  slate:
+    'bg-slate-700 hover:bg-slate-800 text-white border border-transparent shadow-sm',
+  ghost:
+    'bg-transparent hover:bg-slate-100 text-slate-700 border border-transparent shadow-none'
+}
+
+const SIZES = {
+  xs: 'px-2.5 py-1.5 text-xs rounded-lg gap-1.5',
+  sm: 'px-3.5 py-2 text-xs sm:text-sm rounded-lg gap-1.5',
+  md: 'px-4 py-2.5 text-sm rounded-lg gap-2',
+  lg: 'px-5 py-3 text-base rounded-xl gap-2'
+}
+
+export default function Button({
+  children,
+  onClick,
+  type = 'button',
+  variant = 'primary',
+  size = 'md',
+  className = '',
   disabled = false,
   cargando = false,
   icon: Icon,
-  ...props // <-- 1. CAPTURAMOS CUALQUIER OTRA PROPIEDAD EXTRA (COMO EL FORM)
+  ...props
 }) {
-  
-  const baseStyles = "flex items-center justify-center px-6 py-2.5 rounded-lg font-bold shadow-md transition-all duration-200 active:scale-95 disabled:opacity-50 disabled:pointer-events-none";
-  
-  const variants = {
-    primary: "bg-[#2C46AF] hover:bg-[#1E3185] text-white border border-transparent shadow-md",
-    secondary: "bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 shadow-sm",
-    danger: "bg-red-500 hover:bg-red-600 text-white border border-transparent",
-    success: "bg-green-600 hover:bg-green-700 text-white border border-transparent"
-  };
+  const variantClass = VARIANTS[variant] || VARIANTS.primary
+  const sizeClass = SIZES[size] || SIZES.md
 
   return (
     <button
       type={type}
       onClick={onClick}
       disabled={disabled || cargando}
-      className={`${baseStyles} ${variants[variant]} ${className}`}
-      {...props} // <-- 2. INYECTAMOS LAS PROPIEDADES AL BOTÓN REAL DE HTML5
+      className={`inline-flex items-center justify-center font-semibold transition-all duration-150 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none cursor-pointer whitespace-nowrap ${sizeClass} ${variantClass} ${className}`}
+      {...props}
     >
       {cargando ? (
-        <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
       ) : Icon ? (
-        <Icon className="w-5 h-5 mr-2" />
+        <Icon className="w-4 h-4 shrink-0" />
       ) : null}
-      
+
       {children}
     </button>
-  );
+  )
 }
